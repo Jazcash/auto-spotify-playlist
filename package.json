@@ -1,0 +1,27 @@
+{
+  "name": "auto-spotify-playlist",
+  "version": "1.0.0",
+  "main": "dist/index.js",
+  "scripts": {
+    "start": "tsx src/index.ts",
+    "build": "tsc",
+    "update": "tsx src/index.ts"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "description": "Automatically update a Spotify playlist with new releases from configured artists",
+  "devDependencies": {
+    "@types/node": "^25.5.2",
+    "@types/spotify-web-api-node": "^5.0.11",
+    "dotenv": "^17.4.1",
+    "tsx": "^4.21.0",
+    "typescript": "^6.0.2"
+  },
+  "dependencies": {
+    "@types/express": "^5.0.6",
+    "express": "^5.2.1",
+    "open": "^11.0.0",
+    "spotify-web-api-node": "^5.0.2"
+  }
+}
