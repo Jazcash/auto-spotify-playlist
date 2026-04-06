@@ -56,3 +56,7 @@ To run on a schedule, use cron (Linux/macOS) or Task Scheduler (Windows):
 # Example cron: run daily at 8am
 0 8 * * * cd /path/to/auto-spotify-playlist && npm start
 ```
+
+------------
+
+Vibe-coded using Claude Opus 4.6
