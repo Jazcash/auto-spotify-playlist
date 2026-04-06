@@ -4,11 +4,10 @@
   "main": "dist/index.js",
   "scripts": {
     "start": "tsx src/index.ts",
-    "build": "tsc",
-    "update": "tsx src/index.ts"
+    "build": "tsc"
   },
   "keywords": [],
-  "author": "",
+  "author": "Jazcash",
   "license": "ISC",
   "description": "Automatically update a Spotify playlist with new releases from configured artists",
   "devDependencies": {
