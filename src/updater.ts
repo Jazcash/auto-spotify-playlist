@@ -1,6 +1,8 @@
 import SpotifyWebApi from "spotify-web-api-node";
 import { Config } from "./config.js";
 
+const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
 interface TrackInfo {
   uri: string;
   name: string;
@@ -86,12 +88,21 @@ export async function updatePlaylist(
     tracksToAdd = deduplicateByName(tracksToAdd);
   }
 
+  // 5. Filter out tracks containing ignored words
+  if (config.ignoredWords.length > 0) {
+    const lowerWords = config.ignoredWords.map((w) => w.toLowerCase());
+    tracksToAdd = tracksToAdd.filter((t) => {
+      const lowerName = t.name.toLowerCase();
+      return !lowerWords.some((w) => lowerName.includes(w));
+    });
+  }
+
   if (tracksToAdd.length === 0) {
     console.log("\nAll tracks are already in the playlist.");
     return;
   }
 
-  // 5. Sort by release date, then name
+  // 6. Sort by release date, then name
   tracksToAdd.sort((a, b) => {
     const dateCmp = a.releaseDate.localeCompare(b.releaseDate);
     if (dateCmp !== 0) return dateCmp;
@@ -105,14 +116,18 @@ export async function updatePlaylist(
     );
   }
 
-  // 6. Add tracks in batches of 100 (Spotify API limit)
-  const urisToAdd = tracksToAdd.map((t) => t.uri);
-  for (let i = 0; i < urisToAdd.length; i += 100) {
-    const batch = urisToAdd.slice(i, i + 100);
-    await spotifyApi.addTracksToPlaylist(config.playlistId, batch);
+  // 7. Add tracks one at a time with delay for correct "date added" order
+  for (let i = 0; i < tracksToAdd.length; i++) {
+    await spotifyApi.addTracksToPlaylist(config.playlistId, [tracksToAdd[i]!.uri]);
+    if (config.addTrackWaitTimeMs > 0 && i < tracksToAdd.length - 1) {
+      await delay(config.addTrackWaitTimeMs);
+    }
   }
 
   console.log("\nPlaylist updated successfully!");
+
+  // 8. Sort entire playlist by release date
+  await sortPlaylistByReleaseDate(spotifyApi, config.playlistId);
 }
 
 async function getAllArtistAlbums(
@@ -226,4 +241,119 @@ function deduplicateByName(tracks: TrackInfo[]): TrackInfo[] {
     seen.add(key);
     return true;
   });
+}
+
+interface PlaylistTrackEntry {
+  uri: string;
+  releaseDate: string;
+  name: string;
+}
+
+async function getAllPlaylistTracks(
+  spotifyApi: SpotifyWebApi,
+  playlistId: string
+): Promise<PlaylistTrackEntry[]> {
+  const entries: PlaylistTrackEntry[] = [];
+  let offset = 0;
+  const limit = 100;
+
+  while (true) {
+    const data = await spotifyApi.getPlaylistTracks(playlistId, {
+      fields: "items(track(uri,name,album(release_date))),next",
+      limit,
+      offset,
+    });
+
+    for (const item of data.body.items) {
+      if (item.track) {
+        const track = item.track as unknown as {
+          uri: string;
+          name: string;
+          album?: { release_date?: string };
+        };
+        entries.push({
+          uri: track.uri,
+          name: track.name,
+          releaseDate: track.album?.release_date ?? "9999",
+        });
+      }
+    }
+
+    if (data.body.next) {
+      offset += limit;
+    } else {
+      break;
+    }
+  }
+
+  return entries;
+}
+
+async function sortPlaylistByReleaseDate(
+  spotifyApi: SpotifyWebApi,
+  playlistId: string
+): Promise<void> {
+  console.log("\nSorting playlist by release date...");
+
+  const tracks = await getAllPlaylistTracks(spotifyApi, playlistId);
+  if (tracks.length <= 1) return;
+
+  // Build the desired order
+  const sorted = tracks.map((t, i) => ({ ...t, originalIndex: i }));
+  sorted.sort((a, b) => {
+    const dateCmp = a.releaseDate.localeCompare(b.releaseDate);
+    if (dateCmp !== 0) return dateCmp;
+    return a.name.localeCompare(b.name);
+  });
+
+  // Check if already in order
+  const alreadySorted = sorted.every(
+    (t, i) => t.originalIndex === i
+  );
+  if (alreadySorted) {
+    console.log("Playlist is already sorted.");
+    return;
+  }
+
+  // Apply reorder operations using insertion sort strategy
+  // Track where each item currently is
+  const currentPos = tracks.map((_, i) => i);
+  const posOf = new Array<number>(tracks.length);
+  for (let i = 0; i < tracks.length; i++) {
+    posOf[i] = i;
+  }
+
+  let moves = 0;
+  for (let target = 0; target < sorted.length; target++) {
+    const origIdx = sorted[target]!.originalIndex;
+    const from = posOf[origIdx]!;
+
+    if (from === target) continue;
+
+    // Spotify reorderTracks: move 1 track from `from` to `target`
+    await spotifyApi.reorderTracksInPlaylist(playlistId, from, target, {
+      range_length: 1,
+    });
+    moves++;
+
+    // Update position tracking
+    if (from > target) {
+      // Everything between target..from-1 shifted down by 1
+      for (let i = 0; i < tracks.length; i++) {
+        if (posOf[i]! >= target && posOf[i]! < from) {
+          posOf[i]!++;
+        }
+      }
+    } else {
+      // Everything between from+1..target shifted up by 1
+      for (let i = 0; i < tracks.length; i++) {
+        if (posOf[i]! > from && posOf[i]! <= target) {
+          posOf[i]!--;
+        }
+      }
+    }
+    posOf[origIdx] = target;
+  }
+
+  console.log(`Playlist sorted (${moves} move(s) applied).`);
 }
