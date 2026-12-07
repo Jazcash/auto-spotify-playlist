@@ -14,6 +14,14 @@ export interface Config {
   deduplicate: boolean;
   ignoredWords: string[];
   addTrackWaitTimeMs: number;
+  /** Gmail address used to send expiry warnings. */
+  smtpUser?: string;
+  /** Gmail App Password for the above address. */
+  smtpPass?: string;
+  /** Address to send expiry warning emails to. */
+  alertEmail?: string;
+  /** Public base URL of this VPS, e.g. http://57.129.138.23:8888 */
+  publicReauthUrl?: string;
 }
 
 function requireEnv(name: string): string {
@@ -66,5 +74,9 @@ export function loadConfig(): Config {
       .map((w) => w.trim())
       .filter(Boolean),
     addTrackWaitTimeMs: Number(process.env.ADD_TRACK_WAIT_TIME_MS ?? "500"),
+    smtpUser: process.env.SMTP_USER || undefined,
+    smtpPass: process.env.SMTP_PASS || undefined,
+    alertEmail: process.env.ALERT_EMAIL || undefined,
+    publicReauthUrl: process.env.PUBLIC_REAUTH_URL || undefined,
   };
 }

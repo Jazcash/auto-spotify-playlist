@@ -3,6 +3,25 @@ import { Config } from "./config.js";
 
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/** Retries a Spotify API call on 429 rate-limit responses, honouring retry-after. */
+async function withRetry<T>(fn: () => Promise<T>, maxRetries = 5): Promise<T> {
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    try {
+      return await fn();
+    } catch (err: any) {
+      if (err?.statusCode === 429 && attempt < maxRetries) {
+        const retryAfter = parseInt(err?.headers?.["retry-after"] ?? "1", 10);
+        const waitMs = (retryAfter + 1) * 1000;
+        console.warn(`  Rate limited — waiting ${retryAfter + 1}s...`);
+        await delay(waitMs);
+      } else {
+        throw err;
+      }
+    }
+  }
+  throw new Error("Max retries exceeded");
+}
+
 interface TrackInfo {
   uri: string;
   name: string;
@@ -24,7 +43,7 @@ export async function updatePlaylist(
   const newTracks: TrackInfo[] = [];
 
   for (const artistId of config.artistIds) {
-    const artistData = await spotifyApi.getArtist(artistId);
+    const artistData = await withRetry(() => spotifyApi.getArtist(artistId));
     const artistName = artistData.body.name;
     console.log(`\nChecking artist: ${artistName}`);
 
@@ -32,11 +51,7 @@ export async function updatePlaylist(
     if (config.includeSingles) albumTypes.push("single");
     if (config.includeAppearsOn) albumTypes.push("appears_on");
 
-    const albums = await getAllArtistAlbums(
-      spotifyApi,
-      artistId,
-      albumTypes
-    );
+    const albums = await getAllArtistAlbums(spotifyApi, artistId, albumTypes);
 
     for (const album of albums) {
       if (!isAfterDate(album.release_date, dateMin)) continue;
@@ -46,7 +61,6 @@ export async function updatePlaylist(
       );
 
       const tracks = await getAllAlbumTracks(spotifyApi, album.id);
-
       for (const track of tracks) {
         // Only include tracks where the configured artist is credited
         const isArtistOnTrack = track.artists.some(
@@ -118,7 +132,9 @@ export async function updatePlaylist(
 
   // 7. Add tracks one at a time with delay for correct "date added" order
   for (let i = 0; i < tracksToAdd.length; i++) {
-    await spotifyApi.addTracksToPlaylist(config.playlistId, [tracksToAdd[i]!.uri]);
+    await withRetry(() =>
+      spotifyApi.addTracksToPlaylist(config.playlistId, [tracksToAdd[i]!.uri])
+    );
     if (config.addTrackWaitTimeMs > 0 && i < tracksToAdd.length - 1) {
       await delay(config.addTrackWaitTimeMs);
     }
@@ -137,11 +153,13 @@ async function getAllArtistAlbums(
   const limit = 50;
 
   while (true) {
-    const data = await spotifyApi.getArtistAlbums(artistId, {
-      include_groups: includeGroups.join(","),
-      limit,
-      offset,
-    });
+    const data = await withRetry(() =>
+      spotifyApi.getArtistAlbums(artistId, {
+        include_groups: includeGroups.join(","),
+        limit,
+        offset,
+      })
+    );
 
     albums.push(...data.body.items);
 
@@ -164,10 +182,9 @@ async function getAllAlbumTracks(
   const limit = 50;
 
   while (true) {
-    const data = await spotifyApi.getAlbumTracks(albumId, {
-      limit,
-      offset,
-    });
+    const data = await withRetry(() =>
+      spotifyApi.getAlbumTracks(albumId, { limit, offset })
+    );
 
     tracks.push(...data.body.items);
 
@@ -190,11 +207,13 @@ async function getAllPlaylistTrackUris(
   const limit = 100;
 
   while (true) {
-    const data = await spotifyApi.getPlaylistTracks(playlistId, {
-      fields: "items(track(uri)),next",
-      limit,
-      offset,
-    });
+    const data = await withRetry(() =>
+      spotifyApi.getPlaylistTracks(playlistId, {
+        fields: "items(track(uri)),next",
+        limit,
+        offset,
+      })
+    );
 
     for (const item of data.body.items) {
       if (item.track) {
